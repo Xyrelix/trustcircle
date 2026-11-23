@@ -1,19 +1,56 @@
 "use client";
 
 import { ConnectButton } from "@rainbow-me/rainbowkit";
+import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAccount } from "wagmi";
-import { networks, repoUrl } from "@/lib/env";
-import { GitHubIcon } from "./Icons";
+import { useCircleActions, useOwed } from "@/lib/circles";
+import { networks } from "@/lib/env";
+import { money } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
+import { Spinner, useTx } from "./Tx";
 
 const links = [
-  { href: "/", label: "Setup" },
-  { href: "/checkout", label: "Checkout" },
-  { href: "/activity", label: "Activity" },
-  { href: "/docs", label: "Docs" },
+  { href: "/", label: "Circles" },
+  { href: "/new", label: "Start a circle" },
 ];
+
+export function Mark({ size = 26 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx={16} cy={16} r={12} fill="none" stroke="var(--green)" strokeWidth={2.5} strokeDasharray="5 3.2" />
+      <circle cx={16} cy={16} r={5} fill="var(--accent)" />
+    </svg>
+  );
+}
+
+/** Shows up as soon as the wallet has money to collect: payouts, refunds, repaid debts. */
+function WithdrawPill() {
+  const owed = useOwed();
+  const actions = useCircleActions();
+  const tx = useTx();
+  const amount = owed.data ?? 0n;
+  return (
+    <AnimatePresence>
+      {amount > 0n && (
+        <motion.button
+          type="button"
+          className="btn accent small"
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.8 }}
+          disabled={tx.busy}
+          title={tx.phase === "error" ? (tx.message ?? undefined) : "Send everything you're owed to your wallet"}
+          onClick={() => tx.run((s) => actions.withdraw(s))}
+        >
+          {tx.busy ? <Spinner /> : null}
+          Withdraw <span className="num">{money(amount)}</span>
+        </motion.button>
+      )}
+    </AnimatePresence>
+  );
+}
 
 export function Header() {
   const pathname = usePathname();
@@ -26,24 +63,18 @@ export function Header() {
       <header className="topbar">
         <div className="shell">
           <Link href="/" className="brand">
-            <span className="brand-mark" aria-hidden="true" />
-            <span className="brand-name">Aevum Starter Kit</span>
+            <Mark />
+            TrustCircle
           </Link>
           <nav className="nav" aria-label="Main">
-            {links.map((l) => {
-              const active = l.href === "/" ? pathname === "/" : pathname.startsWith(l.href);
-              return (
-                <Link key={l.href} href={l.href} aria-current={active ? "page" : undefined}>
-                  {l.label}
-                </Link>
-              );
-            })}
+            {links.map((l) => (
+              <Link key={l.href} href={l.href} aria-current={pathname === l.href ? "page" : undefined}>
+                {l.label}
+              </Link>
+            ))}
           </nav>
           <div className="topbar-end">
-            <a className="gh-link" href={repoUrl} target="_blank" rel="noreferrer" title="Source code on GitHub">
-              <GitHubIcon />
-              <span>GitHub</span>
-            </a>
+            {isConnected && !wrongNetwork && <WithdrawPill />}
             {networks.length > 1 && (
               <div className="net-switch" role="radiogroup" aria-label="Network">
                 {networks.map((n) => (
@@ -56,22 +87,20 @@ export function Header() {
                     title={`${n.chain.name} · chain ${n.chain.id}`}
                     onClick={() => select(n.key)}
                   >
-                    <span className={`net-dot ${n.key}`} aria-hidden="true" />
                     {n.label}
                   </button>
                 ))}
               </div>
             )}
-            <ConnectButton chainStatus="icon" showBalance={false} accountStatus="address" />
+            <ConnectButton chainStatus="none" showBalance={false} accountStatus="address" label="Connect" />
           </div>
         </div>
       </header>
       {switchingTo && (
-        <div className="banner info" role="status">
+        <div className="banner" role="status">
           <div className="shell">
             <span>
-              Confirm the switch to <strong>{switchingTo.chain.name}</strong> in your wallet. If no window opened, click the wallet icon in your
-              browser toolbar.
+              Confirm the switch to <strong>{switchingTo.chain.name}</strong> in your wallet.
             </span>
           </div>
         </div>
@@ -87,9 +116,9 @@ export function Header() {
         <div className="banner" role="alert">
           <div className="shell">
             <span>
-              Your wallet is on another network. This app is set to <strong>{net.chain.name} ({net.chain.id})</strong>.
+              Your wallet is on another network. TrustCircle runs on <strong>{net.chain.name}</strong>.
             </span>
-            <button type="button" className="btn warn small" onClick={() => select(net.key)}>
+            <button type="button" className="btn primary small" onClick={() => select(net.key)}>
               Switch network
             </button>
           </div>

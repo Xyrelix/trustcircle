@@ -38,6 +38,7 @@ contract TrustCircle {
     uint256 public constant MIN_MEMBERS = 2;
     uint256 public constant MAX_MEMBERS = 20;
     uint256 public constant MIN_ROUND = 1 minutes; // short rounds keep demos quick
+    uint256 public constant MAX_NAME = 48; // bytes
 
     struct Circle {
         address creator;
@@ -58,6 +59,7 @@ contract TrustCircle {
     uint256 public circleCount;
 
     mapping(uint256 id => Circle) private _circles;
+    mapping(uint256 id => string) public nameOf;
     mapping(uint256 id => address[]) private _members;
     mapping(uint256 id => mapping(address => bool)) public isMember;
     mapping(uint256 id => mapping(address => uint256)) public depositOf;
@@ -67,7 +69,7 @@ contract TrustCircle {
     mapping(address => uint256) public owed;
 
     event CircleCreated(
-        uint256 indexed id, address indexed creator, uint256 contribution, uint256 size, uint256 roundDuration
+        uint256 indexed id, address indexed creator, string name, uint256 contribution, uint256 size, uint256 roundDuration
     );
     event Joined(uint256 indexed id, address indexed member);
     event Left(uint256 indexed id, address indexed member);
@@ -97,13 +99,19 @@ contract TrustCircle {
     // ---------- filling up ----------
 
     /// @notice Create a circle and join it as the first member. Approve `contribution` first.
-    function createCircle(uint96 contribution, uint8 size, uint32 roundDuration) external returns (uint256 id) {
-        if (contribution == 0 || size < MIN_MEMBERS || size > MAX_MEMBERS || roundDuration < MIN_ROUND) {
-            revert BadParams();
-        }
+    function createCircle(string calldata name, uint96 contribution, uint8 size, uint32 roundDuration)
+        external
+        returns (uint256 id)
+    {
+        uint256 len = bytes(name).length;
+        if (
+            len == 0 || len > MAX_NAME || contribution == 0 || size < MIN_MEMBERS || size > MAX_MEMBERS
+                || roundDuration < MIN_ROUND
+        ) revert BadParams();
         id = ++circleCount;
         _circles[id] = Circle(msg.sender, contribution, roundDuration, size, 0, 0, false);
-        emit CircleCreated(id, msg.sender, contribution, size, roundDuration);
+        nameOf[id] = name;
+        emit CircleCreated(id, msg.sender, name, contribution, size, roundDuration);
         _join(id, msg.sender);
         token.safeTransferFrom(msg.sender, address(this), contribution);
     }

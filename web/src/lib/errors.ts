@@ -11,16 +11,28 @@ export function explain(error: unknown): string {
     const revert = error.walk((e) => e instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
       const name = revert.data?.errorName;
-      if (name === "AlreadyPaid") return "This order is already paid. Start a new order.";
-      if (name === "ZeroAmount") return "The amount must be more than zero.";
+      const known: Record<string, string> = {
+        AlreadyPaid: "You've already paid this round.",
+        AlreadyMember: "You're already in this circle.",
+        NotMember: "Only members of this circle can do that.",
+        NotFilling: "This circle has already started, so it can't be joined or left.",
+        NotRunning: "This circle isn't running right now.",
+        RoundStillOpen: "This round is still open: wait until everyone pays or the deadline passes.",
+        NothingOwed: "There's nothing to withdraw yet.",
+        BadParams: "Check the circle details: name up to 48 characters, 2–20 members, rounds of at least 1 minute.",
+        UnknownCircle: "This circle doesn't exist.",
+      };
+      if (name && known[name]) return known[name];
       const reason = revert.reason ?? "";
-      if (/invalid signature/i.test(reason)) return "The signature doesn't match this order or amount. Sign again.";
+      if (/invalid signature/i.test(reason)) return "The signature doesn't match this payment. Sign again.";
       if (/expired/i.test(reason)) return "Your signature expired before it was submitted. Nothing was charged. Sign again.";
-      if (/exceeds balance|insufficient/i.test(reason)) return "Not enough tUSD8 in your wallet for this order.";
-      if (/allowance/i.test(reason)) return "The approval is lower than the order total. Approve again.";
+      if (/exceeds balance|insufficient/i.test(reason)) return "Not enough tUSD8 in your wallet.";
+      if (/allowance/i.test(reason)) return "The approval is too low. Approve again.";
       if (reason) return reason;
     }
-    if (/insufficient funds/i.test(error.message)) return "Not enough tQDAY for gas. Get some from the faucet, or use Gasless mode.";
+    // A custom error from the token (e.g. a rejected EIP-3009 signature) that our ABI doesn't know.
+    if (/reverted with the following signature/i.test(error.message)) return "The payment signature was rejected. Sign again.";
+    if (/insufficient funds/i.test(error.message)) return "Not enough tQDAY for gas. Get some from the faucet, or pay gasless.";
     return error.shortMessage;
   }
   return error.message;

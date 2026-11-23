@@ -33,7 +33,7 @@ contract TrustCircleTest is Test {
 
     function _fullCircle() internal returns (uint256 id) {
         vm.prank(ada);
-        id = tc.createCircle(C, 3, ROUND);
+        id = tc.createCircle("Lagos Ajo", C, 3, ROUND);
         vm.prank(bayo);
         tc.join(id);
         vm.prank(chidi);
@@ -52,6 +52,7 @@ contract TrustCircleTest is Test {
     function test_fullRotation_everyonePaidOnceAndDepositsBack() public {
         uint256 id = _fullCircle();
         assertEq(tc.circleOf(id).deadline, block.timestamp + ROUND, "starts when full");
+        assertEq(tc.nameOf(id), "Lagos Ajo");
 
         for (uint256 r; r < 3; ++r) {
             _payAll(id);
@@ -113,7 +114,7 @@ contract TrustCircleTest is Test {
 
     function test_leaveBeforeStart_refundsAndKeepsOrder() public {
         vm.prank(ada);
-        uint256 id = tc.createCircle(C, 3, ROUND);
+        uint256 id = tc.createCircle("Lagos Ajo", C, 3, ROUND);
         vm.prank(bayo);
         tc.join(id);
         vm.prank(ada);
@@ -137,13 +138,17 @@ contract TrustCircleTest is Test {
 
     function test_rules() public {
         vm.expectRevert(TrustCircle.BadParams.selector);
-        tc.createCircle(C, 1, ROUND);
+        tc.createCircle("Lagos Ajo", C, 1, ROUND);
         vm.expectRevert(TrustCircle.BadParams.selector);
-        tc.createCircle(C, 21, ROUND);
+        tc.createCircle("Lagos Ajo", C, 21, ROUND);
         vm.expectRevert(TrustCircle.BadParams.selector);
-        tc.createCircle(0, 3, ROUND);
+        tc.createCircle("Lagos Ajo", 0, 3, ROUND);
         vm.expectRevert(TrustCircle.BadParams.selector);
-        tc.createCircle(C, 3, 59);
+        tc.createCircle("Lagos Ajo", C, 3, 59);
+        vm.expectRevert(TrustCircle.BadParams.selector);
+        tc.createCircle("", C, 3, ROUND);
+        vm.expectRevert(TrustCircle.BadParams.selector);
+        tc.createCircle("this circle name is far too long to fit in 48 bytes", C, 3, ROUND);
 
         uint256 id = _fullCircle();
         vm.prank(ada);
@@ -180,7 +185,7 @@ contract TrustCircleTest is Test {
 
     function test_gaslessJoin() public {
         vm.prank(bayo);
-        uint256 id = tc.createCircle(C, 2, ROUND);
+        uint256 id = tc.createCircle("Lagos Ajo", C, 2, ROUND);
         uint256 before = block.timestamp + 1 hours;
         Signing.Auth memory a = Signing.Auth(ada, address(tc), C, 0, before, tc.joinNonce(id, ada));
         (uint8 v, bytes32 r, bytes32 s) = Signing.signReceive(vm, adaKey, token.DOMAIN_SEPARATOR(), a);

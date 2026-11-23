@@ -1,198 +1,139 @@
 "use client";
 
-import { links, TUSD8_ADDRESS, erc20Abi } from "@aevum-kit/aevum";
-import { formatEther, formatUnits } from "viem";
-import { useAccount, useBalance, useBytecode, useReadContract, useWatchAsset } from "wagmi";
-import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
-import { useToken } from "@/components/useToken";
-import { useNetwork } from "@/lib/network";
-import { short } from "@/lib/order";
+import { motion } from "motion/react";
+import Link from "next/link";
+import { CircleCard } from "@/components/CircleCard";
+import { DemoRing } from "@/components/DemoRing";
+import { useCircleContract, useCircleList } from "@/lib/circles";
 
-type Status = "ok" | "warn" | "bad" | "idle";
-interface Check {
-  title: string;
-  status: Status;
-  value: string;
-  detail: string;
-  action?: { label: string; href?: string; onClick?: () => void };
-}
+const rise = (delay = 0) => ({
+  initial: { opacity: 0, y: 16 },
+  animate: { opacity: 1, y: 0 },
+  transition: { delay, duration: 0.6, ease: [0.22, 1, 0.36, 1] as const },
+});
 
-const DISCORD_FAUCET = "Verify in the QDay Discord, then run /faucet <your address> (1 tQDAY + 5 tUSD8, once). Docs › Get test tokens has the steps.";
+const inView = {
+  initial: { opacity: 0, y: 20 },
+  whileInView: { opacity: 1, y: 0 },
+  viewport: { once: true, margin: "-80px" },
+  transition: { duration: 0.6, ease: [0.22, 1, 0.36, 1] as const },
+};
 
-// Shown on a fork, where balances surprise people: they are the real testnet balances.
-const FORK_COPY = "Copied from Aevum testnet when the fork started. Spending it here doesn't touch the real testnet.";
+const STEPS = [
+  { title: "Start or join a circle", body: "Pick an amount, how many people, and how often you pay. Each member locks one payment as a deposit." },
+  { title: "Everyone pays each round", body: "One member takes the whole pot each round, in the order they joined. Pay from your wallet, or just sign and pay no gas." },
+  { title: "Everyone gets a turn", body: "When the last member has been paid, every deposit comes back. No collector, no chasing anyone for money." },
+];
 
-export default function SetupPage() {
-  const { net, select } = useNetwork();
-  const appChain = net.chain;
-  const chainMode = net.key;
-  const checkoutAddress = net.checkout;
-  const { address, isConnected, chainId, connector } = useAccount();
-  const onChain = isConnected && chainId === appChain.id;
-  const token = useToken();
+const RULES = [
+  { title: "Nobody can run off with the pot", body: "The money sits in a public contract, not with a person. It can only go to the member whose turn it is." },
+  { title: "A missed payment doesn't hurt the receiver", body: "If someone misses a round, their deposit covers it, so that round's receiver still gets the full amount." },
+  { title: "Defaulters repay from their own turn", body: "If someone keeps missing payments, what they owe comes out of their own payout and goes to the people they shorted." },
+  { title: "You can always collect", body: "Payouts and refunds wait for you until you withdraw them. One broken account can't freeze the circle." },
+];
 
-  const gas = useBalance({ address, chainId: appChain.id, query: { enabled: onChain } });
-  const tokenBal = useReadContract({
-    address: token.address,
-    abi: erc20Abi,
-    functionName: "balanceOf",
-    args: address ? [address] : undefined,
-    chainId: appChain.id,
-    query: { enabled: onChain && Boolean(token.address) },
-  });
-  const code = useBytecode({ address: checkoutAddress, chainId: appChain.id, query: { enabled: Boolean(checkoutAddress) } });
-
-  // Wallets don't list tokens on custom networks by themselves. This asks the wallet to show it
-  // on the network it is on now (the app's network, since the button only shows when onChain).
-  const { watchAsset } = useWatchAsset();
-  const addToken =
-    onChain && token.address
-      ? {
-          label: `Add ${token.symbol} to wallet`,
-          onClick: () =>
-            watchAsset({ type: "ERC20", options: { address: token.address!, symbol: token.symbol, decimals: token.decimals } }),
-        }
-      : undefined;
-
-  const gasValue = gas.data?.value;
-  const tokenValue = tokenBal.data;
-
-  const checks: Check[] = [
-    isConnected
-      ? { title: "Wallet connected", status: "ok", value: short(address ?? ""), detail: `${connector?.name ?? "Wallet"} is connected.` }
-      : { title: "Wallet connected", status: "bad", value: "not connected", detail: "Connect MetaMask, Rabby or any browser wallet with the button at the top right." },
-    !isConnected
-      ? { title: "Network", status: "idle", value: "—", detail: `Needs ${appChain.name} (${appChain.id}).` }
-      : onChain
-        ? { title: "Network", status: "ok", value: `chain ${appChain.id}`, detail: `Connected to ${appChain.rpcUrls.default.http[0]}.` }
-        : {
-            title: "Network",
-            status: "bad",
-            value: `chain ${chainId}`,
-            detail: `Switch to ${appChain.name} (${appChain.id}). Your wallet will offer to add it.`,
-            action: { label: "Switch network", onClick: () => select(net.key) },
-          },
-    !onChain || gasValue === undefined
-      ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "idle", value: "—", detail: "Pays for transactions. Gasless checkout doesn't need it." }
-      : gasValue > 0n
-        ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "ok", value: `${Number(formatEther(gasValue)).toFixed(4)} ${appChain.nativeCurrency.symbol}`, detail: chainMode === "fork" ? FORK_COPY : "1 tQDAY covers hundreds of contract calls at 1 gwei." }
-        : chainMode === "aevum"
-          ? { title: "Gas (tQDAY)", status: "warn", value: "0 tQDAY", detail: DISCORD_FAUCET, action: { label: "Open web faucet", href: links.faucetWeb } }
-          : { title: "Gas", status: "warn", value: "0", detail: chainMode === "fork" ? "Give yourself tQDAY and tUSD8 with `make deal TO=<address>`." : "Import one of anvil's default accounts into your wallet (local chain only)." },
-    !onChain || tokenValue === undefined
-      ? { title: `${token.symbol} balance`, status: "idle", value: "—", detail: "The stablecoin the checkout uses (6 decimals)." }
-      : tokenValue > 0n
-        ? { title: `${token.symbol} balance`, status: "ok", value: `${formatUnits(tokenValue, token.decimals)} ${token.symbol}`, detail: chainMode === "fork" ? "Ready to pay. Also copied from Aevum testnet." : "Ready to pay.", action: addToken }
-        : chainMode === "aevum"
-          ? { title: "tUSD8 balance", status: "warn", value: "0 tUSD8", detail: DISCORD_FAUCET, action: addToken }
-          : { title: `${token.symbol} balance`, status: "warn", value: "0", detail: chainMode === "fork" ? "On a fork, give yourself tUSD8 with `make deal TO=<address>`." : "MockUSD8 lets anyone mint: `make mint TO=<address>`.", action: addToken },
-    !checkoutAddress
-      ? { title: "Checkout contract", status: "warn", value: "not set", detail: chainMode === "aevum" ? "Deploy it with `make deploy-aevum`, then set NEXT_PUBLIC_CHECKOUT_AEVUM in web/.env.local." : chainMode === "fork" ? "Deploy it with `make deploy-fork`, then set NEXT_PUBLIC_CHECKOUT_FORK in web/.env.local." : "Deploy it with `make deploy-local`, then set NEXT_PUBLIC_CHECKOUT_LOCAL in web/.env.local." }
-      : code.isLoading
-        ? { title: "Checkout contract", status: "idle", value: short(checkoutAddress), detail: "Looking it up…" }
-        : code.data && code.data !== "0x"
-          ? { title: "Checkout contract", status: "ok", value: short(checkoutAddress), detail: "Deployed and reachable." }
-          : { title: "Checkout contract", status: "bad", value: short(checkoutAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
-  ];
-
-  const passed = checks.filter((c) => c.status === "ok").length;
-  const left = checks.length - passed;
+export default function Home() {
+  const { circles, isLoading, configured } = useCircleList();
+  const { net } = useCircleContract();
 
   return (
-    <main className="shell">
-      <section className="page-head">
-        <div>
-          <p className="eyebrow">Step 0 · Before you build</p>
-          <h1>Is your setup ready for Aevum?</h1>
-          <p className="lede">We check your wallet, network, balances and contract, and tell you exactly what to fix.</p>
+    <main>
+      <section className="shell hero">
+        <div className="hero-copy">
+          <motion.span className="eyebrow" {...rise()}>
+            Ajo · Esusu · Tontine, on-chain
+          </motion.span>
+          <motion.h1 {...rise(0.05)}>
+            Save together.
+            <br />
+            Nobody holds the pot.
+          </motion.h1>
+          <motion.p className="lede" {...rise(0.12)}>
+            A savings circle where everyone chips in every round and takes turns receiving the full pot. The contract keeps the money, enforces the
+            order and covers missed payments, so you don&apos;t have to trust a collector.
+          </motion.p>
+          <motion.div className="hero-cta" {...rise(0.2)}>
+            <Link href="/new" className="btn primary">
+              Start a circle
+            </Link>
+            <a href="#circles" className="btn ghost">
+              Browse open circles
+            </a>
+          </motion.div>
         </div>
-        <div className="score" aria-live="polite">
-          <span className="score-num">
-            {passed}
-            <small> / {checks.length}</small>
-          </span>
-          <span style={{ fontSize: 13, fontWeight: 600, color: left ? "var(--warn)" : "var(--good)" }}>
-            {left ? `${left} item${left > 1 ? "s" : ""} to fix` : "Ready to build"}
-          </span>
+        <motion.div className="hero-art" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}>
+          <DemoRing />
+        </motion.div>
+      </section>
+
+      <section className="shell section" id="how">
+        <motion.div className="section-head" {...inView}>
+          <h2>How it works</h2>
+        </motion.div>
+        <div className="steps">
+          {STEPS.map((s, i) => (
+            <motion.div key={s.title} className="card step" {...inView} transition={{ ...inView.transition, delay: i * 0.08 }}>
+              <span className="step-n">{i + 1}</span>
+              <h3>{s.title}</h3>
+              <p className="muted">{s.body}</p>
+            </motion.div>
+          ))}
         </div>
       </section>
 
-      <section className="grid-2" aria-label="Checks">
-        <div className="card flush">
-          {checks.map((c) => (
-            <div className="check" key={c.title}>
-              <div className={`chip ${c.status}`}>
-                {c.status === "ok" ? <CheckIcon /> : c.status === "bad" ? <CrossIcon /> : c.status === "warn" ? <WarnIcon /> : null}
-              </div>
-              <div className="check-body">
-                <div className="check-top">
-                  <span className="check-title">{c.title}</span>
-                  <span className={`check-value ${c.status === "warn" ? "warn" : c.status === "bad" ? "bad" : ""}`}>{c.value}</span>
-                </div>
-                <p className="check-detail">{c.detail}</p>
-                {c.action && (
-                  <div className="check-action">
-                    {c.action.href ? (
-                      <a className="btn small" href={c.action.href} target="_blank" rel="noreferrer">
-                        {c.action.label}
-                      </a>
-                    ) : (
-                      <button type="button" className="btn small" onClick={c.action.onClick}>
-                        {c.action.label}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+      <section className="shell section" id="circles">
+        <motion.div className="section-head" {...inView}>
+          <div>
+            <h2>Circles</h2>
+            <p className="muted">Live from the contract on {net.chain.name}.</p>
+          </div>
+          <Link href="/new" className="btn ghost small">
+            Start a circle
+          </Link>
+        </motion.div>
+        {!configured ? (
+          <div className="card empty">
+            <h3>TrustCircle isn&apos;t deployed on this network yet</h3>
+            <p className="muted">Set NEXT_PUBLIC_CIRCLE_{net.key.toUpperCase()} to the deployed contract address.</p>
+          </div>
+        ) : isLoading ? (
+          <div className="grid" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="card circle-card" style={{ height: 150, opacity: 0.5 }} />
+            ))}
+          </div>
+        ) : circles.length === 0 ? (
+          <div className="card empty">
+            <h3>No circles yet</h3>
+            <p className="muted">Be the first. It takes a minute.</p>
+            <Link href="/new" className="btn primary">
+              Start a circle
+            </Link>
+          </div>
+        ) : (
+          <div className="grid">
+            {circles.map((c, i) => (
+              <CircleCard key={c.id.toString()} c={c} index={i} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="shell section">
+        <motion.div className="section-head" {...inView}>
+          <div>
+            <h2>Why you can trust it</h2>
+            <p className="muted">The rules are code, and everyone can read them.</p>
+          </div>
+        </motion.div>
+        <motion.div className="rules" {...inView}>
+          {RULES.map((r) => (
+            <div key={r.title} className="rule">
+              <h3>{r.title}</h3>
+              <p className="muted">{r.body}</p>
             </div>
           ))}
-        </div>
-
-        <div className="stack">
-          <div className="card">
-            <h2>Network details</h2>
-            <p className="sub">
-              Already set in <code>packages/aevum/src/chain.ts</code>.
-              {chainMode === "fork" && " Balances start as a copy of Aevum testnet; what you spend here stays on your machine."}
-            </p>
-            <dl className="kv">
-              <dt>Name</dt>
-              <dd>{appChain.name}</dd>
-              <dt>Chain ID</dt>
-              <dd>{appChain.id}</dd>
-              <dt>RPC</dt>
-              <dd>{appChain.rpcUrls.default.http[0]}</dd>
-              <dt>Explorer</dt>
-              <dd>{net.hasExplorer ? links.explorer.replace("https://", "") : "none (local chain)"}</dd>
-              <dt>tUSD8</dt>
-              <dd>{chainMode === "local" ? "MockUSD8 (local)" : `${short(TUSD8_ADDRESS)} · 6 dec`}</dd>
-              <dt>EVM</dt>
-              <dd>shanghai</dd>
-            </dl>
-            {isConnected && !onChain && (
-              <button type="button" className="btn secondary block" style={{ marginTop: 16 }} onClick={() => select(net.key)}>
-                Add {appChain.name} to wallet
-              </button>
-            )}
-          </div>
-
-          <div className="card info">
-            <h2>Known gotchas</h2>
-            <ul>
-              <li>
-                Compile with <code>evm_version = &quot;shanghai&quot;</code>. Cancun builds deploy, then fail with <em>invalid opcode: MCOPY</em>.
-              </li>
-              <li>
-                <code>eth_getLogs</code> accepts at most 1,000 blocks per call. Use <code>getLogsChunked</code> from the kit.
-              </li>
-              <li>No WebSocket RPC. Poll over HTTPS.</li>
-              <li>Contract verification on the explorer isn&apos;t available yet. Link your repo and deployment in your submission instead.</li>
-              <li>
-                Judging counts activity <strong>on Aevum</strong>. Payments that settle only on another chain don&apos;t count.
-              </li>
-            </ul>
-          </div>
-        </div>
+        </motion.div>
       </section>
     </main>
   );

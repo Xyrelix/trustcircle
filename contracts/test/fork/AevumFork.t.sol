@@ -1,75 +1,56 @@
 // SPDX-License-Identifier: MIT
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), test/fork/AevumFork.t.sol
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {Checkout} from "../../src/Checkout.sol";
+import {TrustCircle} from "../../src/TrustCircle.sol";
 import {Signing} from "../Signing.sol";
 
 interface ITUSD8 is IERC20 {
     function DOMAIN_SEPARATOR() external view returns (bytes32);
-    function authorizationState(address, bytes32) external view returns (bool);
 }
 
-/// @notice Runs Checkout against the REAL tUSD8 on a local fork of Aevum testnet. No funds needed:
-///         `deal` writes a balance into the fork only.
-///         Run with: make test-fork   (or: forge test --match-path 'test/fork/*' --fork-url aevum --evm-version shanghai)
+/// @notice TrustCircle against the REAL tUSD8 on a local fork of Aevum testnet. `deal` writes
+///         balances into the fork only. Run with: forge test --match-path 'test/fork/*' --fork-url aevum
 contract AevumForkTest is Test {
     ITUSD8 constant TUSD8 = ITUSD8(0x456569838f1d43009A91ebA4263147Afd7233483);
 
-    function test_realTusd8_domain() public view {
+    function test_realTusd8_gaslessCircle() public {
         assertEq(block.chainid, 44005, "run with --fork-url aevum");
-        bytes32 expected = keccak256(
-            abi.encode(
-                keccak256(
-                    "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
-                ),
-                keccak256("tUSD8"),
-                keccak256("2"),
-                uint256(44005),
-                address(TUSD8)
-            )
-        );
-        assertEq(TUSD8.DOMAIN_SEPARATOR(), expected);
-    }
+        TrustCircle tc = new TrustCircle(TUSD8);
+        (address ada, uint256 adaKey) = makeAddrAndKey("ada");
+        address bayo = makeAddr("bayo");
+        deal(address(TUSD8), ada, 20e6);
+        deal(address(TUSD8), bayo, 20e6);
 
-    function test_realTusd8_payWithAuthorization() public {
-        address merchant = makeAddr("merchant");
-        (address buyer, uint256 key) = makeAddrAndKey("buyer");
-        Checkout checkout = new Checkout(TUSD8, merchant);
-        deal(address(TUSD8), buyer, 10e6);
-
-        bytes32 orderId = keccak256("fork-order");
-        uint256 deadline = block.timestamp + 1 hours;
-        Signing.Auth memory a = Signing.Auth({
-            from: buyer,
-            to: address(checkout),
-            value: 5e6,
-            validAfter: 0,
-            validBefore: deadline,
-            nonce: checkout.authorizationNonce(orderId)
-        });
-        (uint8 v, bytes32 r, bytes32 s) = Signing.signReceive(vm, key, TUSD8.DOMAIN_SEPARATOR(), a);
-
-        vm.prank(makeAddr("relayer"));
-        checkout.payWithAuthorization(orderId, buyer, 5e6, 0, deadline, v, r, s);
-
-        assertEq(TUSD8.balanceOf(merchant), 5e6);
-        assertEq(TUSD8.balanceOf(buyer), 5e6);
-        assertTrue(TUSD8.authorizationState(buyer, checkout.authorizationNonce(orderId)));
-    }
-
-    function test_realTusd8_approveAndPay() public {
-        address merchant = makeAddr("merchant");
-        address buyer = makeAddr("buyer");
-        Checkout checkout = new Checkout(TUSD8, merchant);
-        deal(address(TUSD8), buyer, 10e6);
-
-        vm.startPrank(buyer);
-        TUSD8.approve(address(checkout), 3e6);
-        checkout.pay(keccak256("fork-order-2"), 3e6);
+        vm.startPrank(bayo);
+        TUSD8.approve(address(tc), type(uint256).max);
+        uint256 id = tc.createCircle("Fork Ajo", 5e6, 2, 1 hours);
         vm.stopPrank();
 
-        assertEq(TUSD8.balanceOf(merchant), 3e6);
+        // ada joins and pays round 0 without sending a transaction herself
+        uint256 before = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _sign(adaKey, ada, address(tc), tc.joinNonce(id, ada), before);
+        tc.joinWithAuthorization(id, ada, 0, before, v, r, s);
+        (v, r, s) = _sign(adaKey, ada, address(tc), tc.contributionNonce(id, 0, ada), before);
+        tc.contributeWithAuthorization(id, ada, 0, before, v, r, s);
+
+        vm.prank(bayo);
+        tc.contribute(id);
+        tc.settle(id);
+
+        assertEq(tc.owed(bayo), 10e6, "bayo, first in line, takes the pot");
+        vm.prank(bayo);
+        tc.withdraw();
+        assertEq(TUSD8.balanceOf(bayo), 20e6 - 5e6 - 5e6 + 10e6);
+    }
+
+    function _sign(uint256 key, address from, address to, bytes32 nonce, uint256 before)
+        internal
+        view
+        returns (uint8, bytes32, bytes32)
+    {
+        return Signing.signReceive(vm, key, TUSD8.DOMAIN_SEPARATOR(), Signing.Auth(from, to, 5e6, 0, before, nonce));
     }
 }

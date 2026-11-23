@@ -1,32 +1,23 @@
 import { NextResponse } from "next/server";
-import {
-  BaseError,
-  createPublicClient,
-  createWalletClient,
-  http,
-  isAddress,
-  isHex,
-  parseSignature,
-  parseUnits,
-  type Hex,
-} from "viem";
+import { BaseError, createPublicClient, createWalletClient, http, isAddress, isHex, parseSignature, type Hex } from "viem";
 import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
-import { aevumFork, checkoutAbi, isAnvilAccount, localAnvil, TUSD8_DECIMALS } from "@aevum-kit/aevum";
+import { aevumFork, isAnvilAccount, localAnvil, trustCircleAbi } from "@aevum-kit/aevum";
 import { defaultNetwork, networkByChainId, type Network } from "@/lib/env";
 import { explain } from "@/lib/errors";
-import { priceOf } from "@/lib/order";
 
 /**
- * The relayer behind "Gasless" checkout. The buyer only signs; this route submits
- * Checkout.payWithAuthorization and pays the gas from RELAYER_PRIVATE_KEY.
+ * Adapted from Aevum Starter Kit (MIT, PQA Labs), web/src/app/api/relay/route.ts
+ *
+ * The relayer behind gasless joining and paying. The member only signs; this route submits
+ * TrustCircle.joinWithAuthorization / contributeWithAuthorization and pays the gas from RELAYER_PRIVATE_KEY.
  *
  * Anyone on the internet can call this route, and every transaction it sends costs YOUR gas.
  * The rails, in the order they run:
- *  1. Only YOUR Checkout, only payWithAuthorization. It never forwards arbitrary calls.
- *  2. Only the price your app set for that order (priceOf). Dust payments to burn gas are refused.
- *  3. Not already paid, and not already being submitted.
- *  4. Simulated first, so a bad or expired signature costs nothing.
- *  5. Rate limits per IP and per payer, and a daily cap on transactions.
+ *  1. Only YOUR TrustCircle, only those two functions. It never forwards arbitrary calls.
+ *  2. The amount is never taken from the request: the contract charges the circle's contribution.
+ *  3. Not already being submitted.
+ *  4. Simulated first, so a bad or expired signature, a full circle or a repeat payment costs nothing.
+ *  5. Rate limits per IP and per member, and a daily cap on transactions.
  *
  * The limits below live in this process's memory. That's fine for `next start` on one server.
  * On serverless (Vercel, Netlify…) every instance has its own copy and loses it on a cold start:
@@ -119,7 +110,7 @@ function networkFor(chainId: unknown): Network | undefined {
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
   const account = net ? usable(relayer(), net) : undefined;
-  return NextResponse.json({ enabled: Boolean(account && net?.checkout), relayer: account?.address ?? null });
+  return NextResponse.json({ enabled: Boolean(account && net?.circle), relayer: account?.address ?? null });
 }
 
 export async function POST(req: Request) {
@@ -132,34 +123,34 @@ export async function POST(req: Request) {
     return fail("Invalid JSON.");
   }
 
-  // Only networks the app is configured for, and only their Checkout.
+  // Only networks the app is configured for, and only their TrustCircle.
   const net = networkFor(body.chainId);
   if (!net) return fail("This network isn't enabled in the app.");
   const account = usable(relayer(), net);
-  const checkoutAddress = net.checkout;
-  if (!account || !checkoutAddress) {
+  const circle = net.circle;
+  if (!account || !circle) {
     // Which settings are missing is useful while you build, and nobody else's business once deployed.
     return fail(
       isDev
-        ? `Gasless mode is off on ${net.label}. Set RELAYER_PRIVATE_KEY (not an anvil key, except on local chains) and NEXT_PUBLIC_CHECKOUT_${net.key.toUpperCase()} in web/.env.local.`
-        : "Gasless mode isn't available right now. Use Standard mode.",
+        ? `Gasless mode is off on ${net.label}. Set RELAYER_PRIVATE_KEY (not an anvil key, except on local chains) and NEXT_PUBLIC_CIRCLE_${net.key.toUpperCase()} in web/.env.local.`
+        : "Gasless mode isn't available right now. Pay with your wallet instead.",
       503,
     );
   }
 
-  const { orderId, from, amount, validAfter, validBefore, signature } = body;
+  const { action, id, member, validAfter, validBefore, signature } = body;
   if (
-    !(typeof orderId === "string" && isHex(orderId) && orderId.length === 66) ||
-    !(typeof from === "string" && isAddress(from)) ||
-    !isUint(amount) || !isUint(validAfter) || !isUint(validBefore) ||
+    !(action === "join" || action === "contribute") ||
+    !isUint(id) ||
+    !(typeof member === "string" && isAddress(member)) ||
+    !isUint(validAfter) || !isUint(validBefore) ||
     !(typeof signature === "string" && isHex(signature))
   ) {
-    return fail("Malformed payment request.");
+    return fail("Malformed request.");
   }
-  if (BigInt(amount) !== parseUnits(priceOf(orderId), TUSD8_DECIMALS)) return fail("The amount doesn't match this order's price.");
   const now = BigInt(Math.floor(Date.now() / 1000));
   if (BigInt(validBefore) > now + MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
-  if (limited(`payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this address. Wait a minute.", 429);
+  if (limited(`member:${member.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many requests from this address. Wait a minute.", 429);
 
   let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
   try {
@@ -173,24 +164,19 @@ export async function POST(req: Request) {
   const client = createPublicClient({ chain: net.chain, transport });
   const wallet = createWalletClient({ account, chain: net.chain, transport });
 
-  const flightKey = `${net.chain.id}:${orderId.toLowerCase()}`;
-  if (!claimInFlight(flightKey)) return fail("This order is already being submitted.", 409);
+  const flightKey = `${net.chain.id}:${id}:${action}:${member.toLowerCase()}`;
+  if (!claimInFlight(flightKey)) return fail("This payment is already being submitted.", 409);
   try {
-    if (await client.readContract({ address: checkoutAddress, abi: checkoutAbi, functionName: "isPaid", args: [orderId] })) {
-      inFlight.delete(flightKey);
-      return fail("This order is already paid. Start a new order.", 409);
-    }
     if (overDailyLimit()) {
       inFlight.delete(flightKey);
-      return fail("The relayer reached its daily limit. Use Standard mode.", 503);
+      return fail("The relayer reached its daily limit. Pay with your wallet instead.", 503);
     }
-
     const call = {
       account,
-      address: checkoutAddress,
-      abi: checkoutAbi,
-      functionName: "payWithAuthorization",
-      args: [orderId, from, BigInt(amount), BigInt(validAfter), BigInt(validBefore), vNum, r, s],
+      address: circle,
+      abi: trustCircleAbi,
+      functionName: action === "join" ? "joinWithAuthorization" : "contributeWithAuthorization",
+      args: [BigInt(id), member, BigInt(validAfter), BigInt(validBefore), vNum, r, s],
     } as const;
     await client.simulateContract(call);
     const hash = await wallet.writeContract({ ...call, type: "legacy" });
@@ -198,10 +184,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ hash });
   } catch (e) {
     inFlight.delete(flightKey);
-    // Out of gas here means the RELAYER is out of gas, not the buyer.
+    // Out of gas here means the RELAYER is out of gas, not the member.
     if (e instanceof BaseError && /insufficient funds/i.test(e.message)) {
       console.error("[relay] relayer is out of gas", account.address);
-      return fail("The relayer is out of gas. Use Standard mode for now.", 503);
+      return fail("The relayer is out of gas. Pay with your wallet for now.", 503);
     }
     return fail(explain(e));
   }
