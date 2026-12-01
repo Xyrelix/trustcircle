@@ -1,0 +1,9 @@
+# The site only needs web/, packages/ and the root workspace files.
+contracts/
+tools/
+.github/
+.omc/
+**/node_modules
+**/.next
+**/.env*
+!**/.env.example
