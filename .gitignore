@@ -18,3 +18,5 @@ contracts/broadcast/
 
 # local tool state
 .omc/
+
+.vercel
