@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), packages/aevum/src/eip3009.ts
 import type { Address, Hex } from "viem";
 import { tusd8Domain } from "./contracts";
 

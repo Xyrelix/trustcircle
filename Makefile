@@ -1,4 +1,4 @@
-# Aevum Starter Kit. Run `make help` for the list.
+# TrustCircle. Adapted from Aevum Starter Kit (MIT, PQA Labs). Run `make help` for the list.
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 

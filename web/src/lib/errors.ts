@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), web/src/lib/errors.ts
 import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError } from "viem";
 
 /** Turns wallet / RPC / revert errors into one sentence a user can act on. */

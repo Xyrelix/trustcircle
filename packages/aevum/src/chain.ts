@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), packages/aevum/src/chain.ts
 import { defineChain } from "viem";
 
 /**

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), tools/check-shanghai.mjs
 // Fails if any contract compiled from contracts/src uses an opcode Aevum (Shanghai EVM) doesn't have.
 // Usage: node tools/check-shanghai.mjs [contracts/out]
 import { readdirSync, readFileSync, statSync } from "node:fs";

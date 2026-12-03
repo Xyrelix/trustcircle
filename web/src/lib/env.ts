@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), web/src/lib/env.ts
 import { isAddress, type Address, type Chain } from "viem";
 import { aevumFork, aevumTestnet, localAnvil } from "@aevum-kit/aevum";
 

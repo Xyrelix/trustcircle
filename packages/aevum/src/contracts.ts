@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), packages/aevum/src/contracts.ts
 import { parseAbi, type Address } from "viem";
 
 /** tUSD8 on Aevum testnet: a USDC-style token (FiatTokenV2) with 6 decimals, EIP-2612 and EIP-3009. */

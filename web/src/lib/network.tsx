@@ -1,5 +1,6 @@
 "use client";
 
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), web/src/lib/network.tsx
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useAccount, useSwitchChain } from "wagmi";
 import { defaultNetwork, networkByChainId, networkByKey, type Network, type NetworkKey } from "./env";

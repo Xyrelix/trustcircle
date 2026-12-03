@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), packages/aevum/src/logs.ts
 import type { AbiEvent, Address, GetLogsReturnType, PublicClient } from "viem";
 import { MAX_LOG_RANGE } from "./chain";
 

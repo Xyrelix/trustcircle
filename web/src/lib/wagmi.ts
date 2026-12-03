@@ -1,3 +1,4 @@
+// Adapted from Aevum Starter Kit (MIT, PQA Labs), web/src/lib/wagmi.ts
 import { connectorsForWallets } from "@rainbow-me/rainbowkit";
 import {
   injectedWallet,
