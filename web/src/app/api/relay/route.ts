@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { BaseError, createPublicClient, createWalletClient, http, isAddress, isHex, parseSignature, type Hex } from "viem";
 import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { aevumFork, isAnvilAccount, localAnvil, trustCircleAbi } from "@aevum-kit/aevum";
@@ -199,6 +199,15 @@ export async function POST(req: Request) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const hash = await wallet.writeContract({ ...(call as any), type: "legacy" });
     sentToday++;
+    // Unblock this member/circle as soon as the transaction is mined, so the next round's
+    // payment isn't refused as a duplicate. The timeout below is only a fallback.
+    after(async () => {
+      try {
+        await client.waitForTransactionReceipt({ hash, timeout: 90_000 });
+      } finally {
+        inFlight.delete(flightKey);
+      }
+    });
     return NextResponse.json({ hash });
   } catch (e) {
     inFlight.delete(flightKey);
