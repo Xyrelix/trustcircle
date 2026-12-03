@@ -8,15 +8,19 @@ import { explain } from "@/lib/errors";
 /**
  * Adapted from Aevum Starter Kit (MIT, PQA Labs), web/src/app/api/relay/route.ts
  *
- * The relayer behind gasless joining and paying. The member only signs; this route submits
- * TrustCircle.joinWithAuthorization / contributeWithAuthorization and pays the gas from RELAYER_PRIVATE_KEY.
+ * The relayer behind gasless circles. It pays the gas from RELAYER_PRIVATE_KEY for:
+ *  - join / contribute: the member signs an EIP-3009 authorization, this route submits
+ *    joinWithAuthorization / contributeWithAuthorization;
+ *  - settle / withdraw: no signature needed, because the contract only ever pays the round's
+ *    receiver (settle) or the money's owner (withdrawFor).
  *
  * Anyone on the internet can call this route, and every transaction it sends costs YOUR gas.
  * The rails, in the order they run:
- *  1. Only YOUR TrustCircle, only those two functions. It never forwards arbitrary calls.
+ *  1. Only YOUR TrustCircle, only those four functions. It never forwards arbitrary calls.
  *  2. The amount is never taken from the request: the contract charges the circle's contribution.
  *  3. Not already being submitted.
- *  4. Simulated first, so a bad or expired signature, a full circle or a repeat payment costs nothing.
+ *  4. Simulated first, so a bad or expired signature, a full circle, a repeat payment, an early
+ *     settle or an empty withdrawal costs nothing.
  *  5. Rate limits per IP and per member, and a daily cap on transactions.
  *
  * The limits below live in this process's memory. That's fine for `next start` on one server.
@@ -139,47 +143,61 @@ export async function POST(req: Request) {
   }
 
   const { action, id, member, validAfter, validBefore, signature } = body;
-  if (
-    !(action === "join" || action === "contribute") ||
-    !isUint(id) ||
-    !(typeof member === "string" && isAddress(member)) ||
-    !isUint(validAfter) || !isUint(validBefore) ||
-    !(typeof signature === "string" && isHex(signature))
-  ) {
-    return fail("Malformed request.");
-  }
-  const now = BigInt(Math.floor(Date.now() / 1000));
-  if (BigInt(validBefore) > now + MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
-  if (limited(`member:${member.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many requests from this address. Wait a minute.", 429);
-
-  let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
-  try {
-    ({ v, r, s, yParity } = parseSignature(signature));
-  } catch {
-    return fail("Invalid signature.");
-  }
-  const vNum = v !== undefined ? Number(v) : 27 + (yParity ?? 0);
-
+  const isMember = typeof member === "string" && isAddress(member);
   const transport = http();
   const client = createPublicClient({ chain: net.chain, transport });
   const wallet = createWalletClient({ account, chain: net.chain, transport });
 
-  const flightKey = `${net.chain.id}:${id}:${action}:${member.toLowerCase()}`;
-  if (!claimInFlight(flightKey)) return fail("This payment is already being submitted.", 409);
-  try {
-    if (overDailyLimit()) {
-      inFlight.delete(flightKey);
-      return fail("The relayer reached its daily limit. Pay with your wallet instead.", 503);
+  // settle and withdrawFor need no signature: settle only pays the round's receiver, and
+  // withdrawFor only pays the owner. Simulation below stops calls that would fail.
+  let call;
+  let flightKey: string;
+  if (action === "settle") {
+    if (!isUint(id)) return fail("Malformed request.");
+    if (limited(`settle:${id}`, PER_PAYER_PER_MINUTE)) return fail("Too many requests for this circle. Wait a minute.", 429);
+    call = { account, address: circle, abi: trustCircleAbi, functionName: "settle", args: [BigInt(id)] } as const;
+    flightKey = `${net.chain.id}:${id}:settle`;
+  } else if (action === "withdraw") {
+    if (!isMember) return fail("Malformed request.");
+    if (limited(`member:${member.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many requests from this address. Wait a minute.", 429);
+    call = { account, address: circle, abi: trustCircleAbi, functionName: "withdrawFor", args: [member] } as const;
+    flightKey = `${net.chain.id}:withdraw:${member.toLowerCase()}`;
+  } else if (action === "join" || action === "contribute") {
+    if (!isUint(id) || !isMember || !isUint(validAfter) || !isUint(validBefore) || !(typeof signature === "string" && isHex(signature))) {
+      return fail("Malformed request.");
     }
-    const call = {
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    if (BigInt(validBefore) > now + MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
+    if (limited(`member:${member.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many requests from this address. Wait a minute.", 429);
+    let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
+    try {
+      ({ v, r, s, yParity } = parseSignature(signature));
+    } catch {
+      return fail("Invalid signature.");
+    }
+    const vNum = v !== undefined ? Number(v) : 27 + (yParity ?? 0);
+    call = {
       account,
       address: circle,
       abi: trustCircleAbi,
       functionName: action === "join" ? "joinWithAuthorization" : "contributeWithAuthorization",
       args: [BigInt(id), member, BigInt(validAfter), BigInt(validBefore), vNum, r, s],
     } as const;
-    await client.simulateContract(call);
-    const hash = await wallet.writeContract({ ...call, type: "legacy" });
+    flightKey = `${net.chain.id}:${id}:${action}:${member.toLowerCase()}`;
+  } else {
+    return fail("Malformed request.");
+  }
+
+  if (!claimInFlight(flightKey)) return fail("This request is already being submitted.", 409);
+  try {
+    if (overDailyLimit()) {
+      inFlight.delete(flightKey);
+      return fail("The relayer reached its daily limit. Use your wallet instead.", 503);
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one of four known calls, built above
+    await client.simulateContract(call as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hash = await wallet.writeContract({ ...(call as any), type: "legacy" });
     sentToday++;
     return NextResponse.json({ hash });
   } catch (e) {

@@ -30,8 +30,9 @@ interface IERC3009 {
 ///        recipient, taken out of the defaulter's own payout when their turn comes.
 ///      - Nobody can move the pot: `settle` only pays the member whose turn it is, and anyone can
 ///        call it once everyone has paid or the round deadline has passed.
-///      - Payouts and refunds are credited to `owed` and pulled with `withdraw`, so one member
-///        who can't receive tokens can't freeze the circle.
+///      - Payouts and refunds are credited to `owed` and pulled with `withdraw` (or `withdrawFor`,
+///        which anyone may call but which only pays the owner), so one member who can't receive
+///        tokens can't freeze the circle.
 contract TrustCircle {
     using SafeERC20 for IERC20;
 
@@ -244,11 +245,13 @@ contract TrustCircle {
 
     /// @notice Send everything you are owed (payouts, refunds, repaid debts) across all circles.
     function withdraw() external {
-        uint256 amount = owed[msg.sender];
-        if (amount == 0) revert NothingOwed();
-        owed[msg.sender] = 0;
-        emit Withdrawn(msg.sender, amount);
-        token.safeTransfer(msg.sender, amount);
+        _withdraw(msg.sender);
+    }
+
+    /// @notice Send everything `account` is owed to `account`. Anyone can call it (e.g. a relayer
+    ///         paying the gas), but the money can only ever go to its owner.
+    function withdrawFor(address account) external {
+        _withdraw(account);
     }
 
     // ---------- views ----------
@@ -304,6 +307,14 @@ contract TrustCircle {
         hasPaid[id][c.round][member] = true;
         amount = c.contribution;
         emit Contributed(id, c.round, member, amount);
+    }
+
+    function _withdraw(address account) private {
+        uint256 amount = owed[account];
+        if (amount == 0) revert NothingOwed();
+        owed[account] = 0;
+        emit Withdrawn(account, amount);
+        token.safeTransfer(account, amount);
     }
 
     function _pull(

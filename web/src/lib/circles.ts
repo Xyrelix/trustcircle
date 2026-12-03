@@ -207,6 +207,7 @@ export function useCircleActions() {
   const { address: account } = useAccount();
   const { address: circle, chainId } = useCircleContract();
   const token = useCircleToken();
+  const relayOn = useRelay().data?.enabled ?? false;
 
   const confirm = useCallback(
     async (hash: Hash, onStep?: (s: Step) => void) => {
@@ -262,27 +263,27 @@ export function useCircleActions() {
         account,
         ...receiveTypedData(chainId, token, { from: account, to: circle, value: amount, validAfter, validBefore, nonce }),
       });
-      onStep?.("relay");
-      const res = await fetch("/api/relay", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          chainId,
-          id: id.toString(),
-          member: account,
-          validAfter: validAfter.toString(),
-          validBefore: validBefore.toString(),
-          signature,
-        }),
-      });
-      const data = (await res.json()) as { hash?: Hash; error?: string };
-      if (!res.ok || !data.hash) throw new Error(data.error ?? "The relayer didn't accept the payment.");
-      return confirm(data.hash, onStep);
+      return relay(
+        { action, id: id.toString(), member: account, validAfter: validAfter.toString(), validBefore: validBefore.toString(), signature },
+        onStep,
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [config, account, circle, token, chainId, confirm],
   );
+
+  /** Hand a request to the relayer, which submits it and pays the gas. */
+  async function relay(body: Record<string, string>, onStep?: (s: Step) => void) {
+    onStep?.("relay");
+    const res = await fetch("/api/relay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chainId, ...body }),
+    });
+    const data = (await res.json()) as { hash?: Hash; error?: string };
+    if (!res.ok || !data.hash) throw new Error(data.error ?? "The relayer didn't accept the request.");
+    return confirm(data.hash, onStep);
+  }
 
   /** Simulate first so a revert shows its reason before the wallet asks for gas. */
   const send = useCallback(
@@ -331,8 +332,12 @@ export function useCircleActions() {
       await approve(amount, onStep);
       return send("contribute", [id], onStep);
     },
-    settle: (id: bigint, onStep?: (s: Step) => void) => send("settle", [id], onStep),
+    // No signature needed: the contract only pays the round's receiver / the money's owner.
+    settle: (id: bigint, onStep?: (s: Step) => void) => (relayOn ? relay({ action: "settle", id: id.toString() }, onStep) : send("settle", [id], onStep)),
     leave: (id: bigint, onStep?: (s: Step) => void) => send("leave", [id], onStep),
-    withdraw: (onStep?: (s: Step) => void) => send("withdraw", [], onStep),
+    withdraw: (onStep?: (s: Step) => void) => {
+      const { account } = ready();
+      return relayOn ? relay({ action: "withdraw", member: account }, onStep) : send("withdraw", [], onStep);
+    },
   };
 }

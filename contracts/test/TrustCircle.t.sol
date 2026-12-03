@@ -195,4 +195,21 @@ contract TrustCircleTest is Test {
         assertTrue(tc.isMember(id, ada));
         assertGt(tc.circleOf(id).deadline, 0, "full circle starts");
     }
+
+    function test_withdrawFor_anyoneCanTrigger_onlyOwnerIsPaid() public {
+        uint256 id = _fullCircle();
+        _payAll(id);
+        tc.settle(id);
+        assertEq(tc.owed(ada), 30e6);
+
+        uint256 before = token.balanceOf(ada);
+        vm.prank(relayer); // a stranger pays the gas
+        tc.withdrawFor(ada);
+        assertEq(token.balanceOf(ada), before + 30e6, "money went to its owner");
+        assertEq(token.balanceOf(relayer), 0, "caller gets nothing");
+        assertEq(tc.owed(ada), 0);
+
+        vm.expectRevert(TrustCircle.NothingOwed.selector);
+        tc.withdrawFor(ada);
+    }
 }
