@@ -6,20 +6,27 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { useAccount } from "wagmi";
+import { useAccount, useBlock } from "wagmi";
 import { StatusPill } from "@/components/CircleCard";
 import { Ring, Rolling, type Slot } from "@/components/Ring";
 import { TxStatus, useTx } from "@/components/Tx";
 import { useCircle, useCircleActions, useCircleContract, useRelay, useTokenBalance, type CircleView, type MemberView } from "@/lib/circles";
 import { avatar, cadence, money, short } from "@/lib/format";
 
+/**
+ * "Now" on the chain's clock, ticking every second. Deadlines are block timestamps, and a
+ * visitor's computer clock can be minutes off, so we correct it by the latest block's time.
+ */
 function useNow() {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const { chainId } = useCircleContract();
+  const block = useBlock({ chainId, query: { refetchInterval: 15_000 } });
+  const offset = block.data ? Number(block.data.timestamp) - Math.floor(block.dataUpdatedAt / 1000) : 0;
+  const [local, setLocal] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
-    const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const t = setInterval(() => setLocal(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(t);
   }, []);
-  return now;
+  return local + offset;
 }
 
 function Countdown({ to, now }: { to: number; now: number }) {
